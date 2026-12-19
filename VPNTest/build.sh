@@ -18,8 +18,8 @@ clang -arch arm64 \
   -framework Foundation \
   -framework NetworkExtension
 
-# Packet tunnel extension
-clang -arch arm64 \
+# Packet tunnel extension (ObjC++ so use clang++ for libc++)
+clang++ -arch arm64 \
   -mios-version-min=15.0 \
   -isysroot "$SDK_PATH" \
   -fobjc-arc \
