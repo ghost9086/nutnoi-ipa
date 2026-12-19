@@ -291,16 +291,25 @@ static void NNUDPRecv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     dispatch_resume(timer);
 
     // Read loop from the tunnel.
+    static NSUInteger packetsIn = 0;
     __block void (^readLoop)(void);
     readLoop = ^{
         [flow readPacketsWithCompletionHandler:^(NSArray<NSData *> *packets, NSArray<NSNumber *> *protocols) {
+            packetsIn += packets.count;
+            if (packetsIn % 20 < packets.count) {
+                LogLine([NSString stringWithFormat:@"packets from tunnel=%lu", (unsigned long)packetsIn]);
+            }
             for (NSUInteger i = 0; i < packets.count; i++) {
                 NSData *packet = packets[i];
                 dispatch_async(gLwipQueue, ^{
                     struct pbuf *buf = pbuf_alloc(PBUF_RAW, (u16_t)packet.length, PBUF_RAM);
                     if (!buf) return;
                     memcpy(buf->payload, packet.bytes, packet.length);
-                    netif_list->input(buf, netif_list);
+                    if (netif_list && netif_list->input) {
+                        netif_list->input(buf, netif_list);
+                    } else {
+                        pbuf_free(buf);
+                    }
                 });
             }
             readLoop();
