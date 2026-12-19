@@ -228,6 +228,13 @@ static void NNSendUDPReply(int fd, struct in_addr appAddr, uint16_t appPort,
                            struct in_addr dstAddr, uint16_t dstPort) {
     uint8_t payload[65536];
     ssize_t n = recv(fd, payload, sizeof(payload), 0);
+    static NSUInteger replies = 0;
+    replies++;
+    if (replies <= 8) {
+        LogLine([NSString stringWithFormat:@"udp reply #%lu len=%ld src=%08x:%u dst=%08x:%u",
+                 (unsigned long)replies, (long)n, ntohl(dstAddr.s_addr), dstPort,
+                 ntohl(appAddr.s_addr), appPort]);
+    }
     if (n <= 0) return;
 
     size_t total = 20 + 8 + (size_t)n;
