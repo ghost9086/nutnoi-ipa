@@ -18,8 +18,8 @@ static void LogLine(NSString *msg) {
     NEPacketTunnelNetworkSettings *settings =
         [[NEPacketTunnelNetworkSettings alloc] initWithTunnelRemoteAddress:@"10.255.0.1"];
 
-    NEIPv4Settings *ipv4 = [[NEIPv4Settings alloc] initWithAddress:@"10.255.0.2"
-                                                        subnetMask:@"255.255.255.0"];
+    NEIPv4Settings *ipv4 = [[NEIPv4Settings alloc] initWithAddresses:@[@"10.255.0.2"]
+                                                          subnetMasks:@[@"255.255.255.0"]];
     // Capture only a dummy range so real traffic keeps working during this test.
     NEIPv4Route *dummyRoute = [[NEIPv4Route alloc] initWithDestinationAddress:@"240.0.0.0"
                                                                   subnetMask:@"255.0.0.0"];
