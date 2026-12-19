@@ -10,7 +10,9 @@
 #include <lwip/ip.h>
 #include <lwip/timers.h>
 #include <netinet/in.h>
+#include <netinet/ip.h>
 #include <netinet/udp.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <netdb.h>
@@ -206,7 +208,111 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
 }
 @end
 
-// ---------------- UDP ----------------
+// ---------------- UDP (handled without lwIP: arbitrary destination ports) ----------------
+static uint32_t NNSum16(const uint8_t *data, size_t len, uint32_t sum) {
+    while (len > 1) {
+        sum += (uint32_t)((data[0] << 8) | data[1]);
+        data += 2;
+        len -= 2;
+    }
+    if (len == 1) sum += (uint32_t)(data[0] << 8);
+    return sum;
+}
+
+static uint16_t NNFold(uint32_t sum) {
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return (uint16_t)(~sum & 0xffff);
+}
+
+static void NNSendUDPReply(int fd, struct in_addr appAddr, uint16_t appPort,
+                           struct in_addr dstAddr, uint16_t dstPort) {
+    uint8_t payload[65536];
+    ssize_t n = recv(fd, payload, sizeof(payload), 0);
+    if (n <= 0) return;
+
+    size_t total = 20 + 8 + (size_t)n;
+    NSMutableData *reply = [NSMutableData dataWithLength:total];
+    uint8_t *out = reply.mutableBytes;
+    struct ip *ip = (struct ip *)out;
+    memset(ip, 0, 20);
+    ip->ip_v = 4; ip->ip_hl = 5;
+    ip->ip_len = htons((uint16_t)total);
+    ip->ip_id = htons((uint16_t)(arc4random() & 0xffff));
+    ip->ip_ttl = 64;
+    ip->ip_p = IPPROTO_UDP;
+    ip->ip_src = dstAddr;
+    ip->ip_dst = appAddr;
+    ip->ip_sum = 0;
+    ip->ip_sum = NNFold(NNSum16(out, 20, 0));
+
+    struct udphdr *udp = (struct udphdr *)(out + 20);
+    udp->uh_sport = htons(dstPort);
+    udp->uh_dport = htons(appPort);
+    udp->uh_ulen = htons((uint16_t)(8 + n));
+    udp->uh_sum = 0;
+    memcpy(out + 28, payload, (size_t)n);
+
+    uint32_t sum = 0;
+    sum = NNSum16((uint8_t *)&ip->ip_src, 8, sum);
+    sum += IPPROTO_UDP;
+    sum += (uint32_t)(8 + n);
+    sum = NNSum16((uint8_t *)udp, 8 + (size_t)n, sum);
+    uint16_t c = NNFold(sum);
+    if (c == 0) c = 0xffff;
+    udp->uh_sum = c;
+
+    [gFlow writePackets:@[reply] withProtocols:@[@(AF_INET)]];
+}
+
+static void NNHandleUDP(NSData *packet) {
+    if (packet.length < 28) return;
+    const struct ip *iph = (const struct ip *)packet.bytes;
+    size_t ihl = iph->ip_hl * 4;
+    if (packet.length < ihl + 8) return;
+    const struct udphdr *udph = (const struct udphdr *)((const uint8_t *)packet.bytes + ihl);
+    uint16_t appPort = ntohs(udph->uh_sport);
+    uint16_t dstPort = ntohs(udph->uh_dport);
+    struct in_addr appAddr = iph->ip_src;
+    struct in_addr dstAddr = iph->ip_dst;
+    size_t plen = ntohs(udph->uh_ulen) - 8;
+    if (ihl + 8 + plen > packet.length) plen = packet.length - ihl - 8;
+    NSData *payload = [packet subdataWithRange:NSMakeRange(ihl + 8, plen)];
+
+    NSString *key = [NSString stringWithFormat:@"%u-%08x-%u", appPort, ntohl(dstAddr.s_addr), dstPort];
+    NSMutableDictionary *flow = gUDPFlows[key];
+    if (!flow) {
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) return;
+        uint32_t up = NNUplinkIndex();
+        if (up) setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &up, sizeof(up));
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_addr = dstAddr;
+        sa.sin_port = htons(dstPort);
+        if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+            close(fd);
+            return;
+        }
+        dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, fd, 0, gLwipQueue);
+        dispatch_source_set_event_handler(src, ^{
+            NNSendUDPReply(fd, appAddr, appPort, dstAddr, dstPort);
+        });
+        dispatch_resume(src);
+        flow = [NSMutableDictionary dictionary];
+        flow[@"socket"] = @(fd);
+        flow[@"source"] = src;
+        gUDPFlows[key] = flow;
+        gUDPSockets++;
+        LogLine([NSString stringWithFormat:@"udp flow #%llu dst=%08x:%u", gUDPSockets, ntohl(dstAddr.s_addr), dstPort]);
+    }
+    int fd = [flow[@"socket"] intValue];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (NNDelayActive() ? 300 : 0) * NSEC_PER_MSEC), gLwipQueue, ^{
+        send(fd, payload.bytes, payload.length, 0);
+    });
+}
+
+// ---------------- UDP via lwIP (kept for reference; unbound pcb never matches) ----------------
 static void NNUDPRecv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
                       ip_addr_t *addr, u16_t port) {
     if (!p) return;
@@ -328,6 +434,17 @@ static void NNUDPRecv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
             for (NSUInteger i = 0; i < packets.count; i++) {
                 NSData *packet = packets[i];
                 dispatch_async(gLwipQueue, ^{
+                    // UDP is handled by us (lwIP cannot match arbitrary ports);
+                    // everything else goes through lwIP (TCP stack).
+                    BOOL isUDP = NO;
+                    if (packet.length >= 20) {
+                        const struct ip *iph = (const struct ip *)packet.bytes;
+                        isUDP = ((iph->ip_v & 0x0f) == 4 && iph->ip_p == IPPROTO_UDP);
+                    }
+                    if (isUDP) {
+                        NNHandleUDP(packet);
+                        return;
+                    }
                     struct pbuf *buf = pbuf_alloc(PBUF_RAW, (u16_t)packet.length, PBUF_RAM);
                     if (!buf) return;
                     memcpy(buf->payload, packet.bytes, packet.length);
