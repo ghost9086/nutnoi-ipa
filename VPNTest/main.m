@@ -38,7 +38,28 @@ static void LogLine(NSString *msg) {
     self.window.rootViewController = vc;
     [self.window makeKeyAndVisible];
     LogLine(@"app launched");
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(vpnStatusChanged:)
+                                                 name:NEVPNStatusDidChangeNotification
+                                               object:nil];
     return YES;
+}
+
+- (void)vpnStatusChanged:(NSNotification *)note {
+    NEVPNConnection *conn = note.object;
+    NSInteger st = conn.status;
+    NSString *name = @"?";
+    switch (st) {
+        case NEVPNStatusInvalid: name = @"Invalid"; break;
+        case NEVPNStatusDisconnected: name = @"Disconnected"; break;
+        case NEVPNStatusConnecting: name = @"Connecting"; break;
+        case NEVPNStatusConnected: name = @"Connected"; break;
+        case NEVPNStatusReasserting: name = @"Reasserting"; break;
+        case NEVPNStatusDisconnecting: name = @"Disconnecting"; break;
+    }
+    LogLine([NSString stringWithFormat:@"status changed: %@ (%ld)", name, (long)st]);
+    [self setStatus:[NSString stringWithFormat:@"Trạng thái VPN: %@", name]];
 }
 
 - (void)setStatus:(NSString *)text {

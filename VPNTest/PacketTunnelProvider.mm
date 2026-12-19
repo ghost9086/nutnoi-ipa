@@ -1,10 +1,18 @@
 #import <NetworkExtension/NetworkExtension.h>
 
 static void LogLine(NSString *msg) {
-    FILE *fp = fopen("/tmp/NutNoiVPN.log", "a");
-    if (!fp) return;
-    fprintf(fp, "[tunnel] %s\n", msg.UTF8String);
-    fclose(fp);
+    // Two destinations on purpose: /tmp only works with the no-sandbox
+    // entitlement, the container path works even without it.
+    NSArray *paths = @[
+        @"/tmp/NutNoiVPN.log",
+        [NSTemporaryDirectory() stringByAppendingPathComponent:@"NutNoiVPN-tunnel.log"],
+    ];
+    for (NSString *p in paths) {
+        FILE *fp = fopen(p.fileSystemRepresentation, "a");
+        if (!fp) continue;
+        fprintf(fp, "[tunnel] %s\n", msg.UTF8String);
+        fclose(fp);
+    }
 }
 
 @interface PacketTunnelProvider : NEPacketTunnelProvider
