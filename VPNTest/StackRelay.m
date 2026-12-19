@@ -14,6 +14,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <netdb.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 
 static void LogLine(NSString *msg) {
     NSArray *paths = @[
@@ -26,6 +28,22 @@ static void LogLine(NSString *msg) {
         fprintf(fp, "[stack] %s\n", msg.UTF8String);
         fclose(fp);
     }
+}
+
+// Physical uplink interface, so our own outbound sockets never re-enter
+// the tunnel we are running.
+static uint32_t NNUplinkIndex(void) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return 0;
+    uint32_t wifi = 0, cell = 0;
+    for (struct ifaddrs *p = list; p; p = p->ifa_next) {
+        if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+        NSString *name = [NSString stringWithUTF8String:p->ifa_name];
+        if ([name isEqualToString:@"en0"]) wifi = if_nametoindex(p->ifa_name);
+        else if ([name hasPrefix:@"pdp_ip"]) cell = if_nametoindex(p->ifa_name);
+    }
+    freeifaddrs(list);
+    return wifi ? wifi : cell;
 }
 
 static NEPacketTunnelFlow *gFlow = nil;
@@ -130,6 +148,8 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) { dispatch_async(gLwipQueue, ^{ [self close]; }); return; }
+        uint32_t up = NNUplinkIndex();
+        if (up) setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &up, sizeof(up));
         struct sockaddr_in sa;
         memset(&sa, 0, sizeof(sa));
         sa.sin_family = AF_INET;
@@ -138,7 +158,8 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
         int rc = connect(fd, (struct sockaddr *)&sa, sizeof(sa));
         dispatch_async(gLwipQueue, ^{
             if (rc != 0) {
-                LogLine([NSString stringWithFormat:@"tcp connect failed rc=%d errno=%d", rc, errno]);
+                LogLine([NSString stringWithFormat:@"tcp connect failed dst=%08x:%u rc=%d errno=%d",
+                         ntohl(dst.s_addr), dport, rc, errno]);
                 close(fd);
                 [self close];
                 return;
@@ -207,6 +228,8 @@ static void NNUDPRecv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         if (!flow) {
             int fd = socket(AF_INET, SOCK_DGRAM, 0);
             if (fd < 0) return;
+            uint32_t up = NNUplinkIndex();
+            if (up) setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &up, sizeof(up));
             struct sockaddr_in sa;
             memset(&sa, 0, sizeof(sa));
             sa.sin_family = AF_INET;
