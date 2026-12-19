@@ -1,28 +1,21 @@
-// NutNoiDelay.tweak (diagnostic v2)
+// NutNoiDelay.tweak (v4 - TrollFools edition)
 //
-// When NutNoi app is toggled ON, outgoing packets wait an extra 300ms.
-// Toggle state arrives via Darwin notify state
-// "com.ghost9086.nutnoi.delaystate" (posted by the NutNoi app).
-//
-// v2 adds: hooks on sendto/send/sendmsg/write (socket fds only for
-// write), a "loaded" notify post at init, and a hit counter reported
-// back via Darwin notify state "com.ghost9086.nutnoi.delayhits" so
-// the NutNoi HUD log can show whether the game actually loads this
-// tweak and how many packets got delayed.
+// Injected into Free Fire via TrollFools + TrollStore (no jailbreak needed).
+// Delays outgoing UDP/TCP data by 300ms, default ON, with a small floating
+// button inside the game to toggle it. Writes a log into the game's
+// Documents folder so the desktop side can verify.
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <substrate.h>
 #import <sys/socket.h>
 #import <notify.h>
 #import <unistd.h>
 
-static BOOL nnDelayEnabled = NO;
-static int nnToken = 0;
-static int nnHitToken = 0;
+static BOOL nnDelayEnabled = YES;
 static uint64_t nnHitCount = 0;
+static UIWindow *nnBallWindow;
 
-// Write a log into the host app's Documents dir so the desktop side can
-// verify injection and hits by reading it over the device shell.
 static void NNFileLog(NSString *msg) {
     @autoreleasepool {
         NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -35,18 +28,10 @@ static void NNFileLog(NSString *msg) {
     }
 }
 
-static void NNNoteHit(void) {
-    nnHitCount++;
-    if (nnHitCount % 10 == 0 && nnHitToken != 0) {
-        notify_set_state(nnHitToken, nnHitCount);
-        notify_post("com.ghost9086.nutnoi.delayhits");
-    }
-}
-
 static BOOL NNShouldDelay(void) {
     if (!nnDelayEnabled) return NO;
     usleep(300000); // 300ms
-    NNNoteHit();
+    nnHitCount++;
     if (nnHitCount == 1 || nnHitCount % 50 == 0) {
         NNFileLog([NSString stringWithFormat:@"delayed hits=%llu", nnHitCount]);
     }
@@ -75,7 +60,6 @@ static ssize_t my_sendmsg(int fd, const struct msghdr *msg, int flags) {
 
 static ssize_t (*orig_write)(int fd, const void *buf, size_t count);
 static ssize_t my_write(int fd, const void *buf, size_t count) {
-    // Only delay writes to actual sockets, never files/pipes/stdout.
     int type = 0;
     socklen_t tlen = sizeof(type);
     if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tlen) == 0 &&
@@ -85,40 +69,74 @@ static ssize_t my_write(int fd, const void *buf, size_t count) {
     return orig_write(fd, buf, count);
 }
 
+@interface NNBallController : UIViewController
+@end
+
+@implementation NNBallController {
+    UIButton *_button;
+    UILabel *_label;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.clearColor;
+
+    _button = [UIButton buttonWithType:UIButtonTypeCustom];
+    _button.frame = CGRectMake(0, 0, 56, 56);
+    _button.layer.cornerRadius = 28;
+    _button.layer.shadowColor = UIColor.blackColor.CGColor;
+    _button.layer.shadowOpacity = 0.3;
+    _button.layer.shadowRadius = 4;
+    _button.layer.shadowOffset = CGSizeMake(0, 2);
+    _label = [[UILabel alloc] initWithFrame:_button.bounds];
+    _label.textAlignment = NSTextAlignmentCenter;
+    _label.font = [UIFont boldSystemFontOfSize:11];
+    _label.textColor = UIColor.whiteColor;
+    _label.userInteractionEnabled = NO;
+    [_button addSubview:_label];
+    [_button addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
+    [_button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
+    [self.view addSubview:_button];
+    [self updateLook];
+}
+
+- (void)updateLook {
+    _button.backgroundColor = nnDelayEnabled ? UIColor.systemGreenColor : UIColor.systemRedColor;
+    _label.text = nnDelayEnabled ? @"LAG\nON" : @"LAG\nOFF";
+    _label.numberOfLines = 2;
+}
+
+- (void)toggle {
+    nnDelayEnabled = !nnDelayEnabled;
+    NNFileLog([NSString stringWithFormat:@"button -> %d", nnDelayEnabled]);
+    [self updateLook];
+}
+
+- (void)pan:(UIPanGestureRecognizer *)g {
+    UIView *v = g.view;
+    CGPoint p = [g translationInView:v.superview];
+    v.center = CGPointMake(v.center.x + p.x, v.center.y + p.y);
+    [g setTranslation:CGPointZero inView:v.superview];
+}
+@end
+
+static void NNSetupFloatingButton(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (nnBallWindow) return;
+        CGRect screen = UIScreen.mainScreen.bounds;
+        nnBallWindow = [[UIWindow alloc] initWithFrame:CGRectMake(screen.size.width - 90, 120, 56, 56)];
+        nnBallWindow.windowLevel = UIWindowLevelAlert + 1000;
+        nnBallWindow.rootViewController = [[NNBallController alloc] init];
+        nnBallWindow.hidden = NO;
+        NNFileLog(@"floating button shown");
+    });
+}
+
 __attribute__((constructor)) static void NutNoiDelayInit(void) {
-    NNFileLog([NSString stringWithFormat:@"loaded into %@", [[NSProcessInfo processInfo] processName]]);
+    NNFileLog([NSString stringWithFormat:@"loaded into %@", NSProcessInfo.processInfo.processName]);
     MSHookFunction((void *)sendto, (void *)my_sendto, (void **)&orig_sendto);
     MSHookFunction((void *)send, (void *)my_send, (void **)&orig_send);
     MSHookFunction((void *)sendmsg, (void *)my_sendmsg, (void **)&orig_sendmsg);
     MSHookFunction((void *)write, (void *)my_write, (void **)&orig_write);
-
-    // Report "loaded" to the HUD process (best effort, diagnostics only).
-    int loadedToken = 0;
-    if (notify_register_check("com.ghost9086.nutnoi.delayloaded", &loadedToken) == 0) {
-        notify_set_state(loadedToken, 1);
-    }
-    notify_post("com.ghost9086.nutnoi.delayloaded");
-
-    if (notify_register_check("com.ghost9086.nutnoi.delayhits", &nnHitToken) != 0) {
-        nnHitToken = 0;
-    }
-
-    uint32_t res = notify_register_dispatch(
-        "com.ghost9086.nutnoi.delaystate",
-        &nnToken,
-        dispatch_get_main_queue(),
-        ^(int token) {
-            uint64_t state = 0;
-            if (notify_get_state(nnToken, &state) == 0) {
-                nnDelayEnabled = (state != 0);
-                NNFileLog([NSString stringWithFormat:@"delaystate -> %d", nnDelayEnabled]);
-            }
-        });
-
-    if (res == 0) {
-        uint64_t state = 0;
-        if (notify_get_state(nnToken, &state) == 0) {
-            nnDelayEnabled = (state != 0);
-        }
-    }
+    NNSetupFloatingButton();
 }

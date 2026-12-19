@@ -8,5 +8,6 @@ TWEAK_NAME := NutNoiDelay
 NutNoiDelay_FILES := Tweak.m
 NutNoiDelay_CFLAGS := -fobjc-arc
 NutNoiDelay_LDFLAGS := -lsubstrate
+NutNoiDelay_FRAMEWORKS := UIKit Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk

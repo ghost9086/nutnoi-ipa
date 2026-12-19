@@ -55,3 +55,9 @@ jobs:
         with:
           name: NutNoiDelay-deb
           path: DelayTweak/packages/*.deb
+
+      - name: Upload raw dylib (for TrollFools)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NutNoiDelay-dylib
+          path: DelayTweak/.theos/obj/NutNoiDelay.dylib
