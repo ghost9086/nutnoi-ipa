@@ -1,12 +1,14 @@
-// NutNoiDelay.tweak
+// NutNoiDelay.tweak (diagnostic v2)
 //
-// Test tweak for Free Fire: when NutNoi app is toggled ON, every
-// outgoing UDP/TCP packet via sendto() waits an extra 300ms before
-// being sent. Toggle state arrives via Darwin notify state
+// When NutNoi app is toggled ON, outgoing packets wait an extra 300ms.
+// Toggle state arrives via Darwin notify state
 // "com.ghost9086.nutnoi.delaystate" (posted by the NutNoi app).
 //
-// Note: this adds delay on the calling thread. If the game happens
-// to call sendto() from its main thread, the UI will stutter.
+// v2 adds: hooks on sendto/send/sendmsg/write (socket fds only for
+// write), a "loaded" notify post at init, and a hit counter reported
+// back via Darwin notify state "com.ghost9086.nutnoi.delayhits" so
+// the NutNoi HUD log can show whether the game actually loads this
+// tweak and how many packets got delayed.
 
 #import <Foundation/Foundation.h>
 #import <substrate.h>
@@ -16,20 +18,72 @@
 
 static BOOL nnDelayEnabled = NO;
 static int nnToken = 0;
+static int nnHitToken = 0;
+static uint64_t nnHitCount = 0;
+
+static void NNNoteHit(void) {
+    nnHitCount++;
+    if (nnHitCount % 10 == 0 && nnHitToken != 0) {
+        notify_set_state(nnHitToken, nnHitCount);
+        notify_post("com.ghost9086.nutnoi.delayhits");
+    }
+}
+
+static BOOL NNShouldDelay(void) {
+    if (!nnDelayEnabled) return NO;
+    usleep(300000); // 300ms
+    NNNoteHit();
+    return YES;
+}
 
 static ssize_t (*orig_sendto)(int fd, const void *buf, size_t len, int flags,
                               const struct sockaddr *dest, socklen_t addrlen);
-
 static ssize_t my_sendto(int fd, const void *buf, size_t len, int flags,
                          const struct sockaddr *dest, socklen_t addrlen) {
-    if (nnDelayEnabled) {
-        usleep(300000); // 300ms
-    }
+    NNShouldDelay();
     return orig_sendto(fd, buf, len, flags, dest, addrlen);
+}
+
+static ssize_t (*orig_send)(int fd, const void *buf, size_t len, int flags);
+static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
+    NNShouldDelay();
+    return orig_send(fd, buf, len, flags);
+}
+
+static ssize_t (*orig_sendmsg)(int fd, const struct msghdr *msg, int flags);
+static ssize_t my_sendmsg(int fd, const struct msghdr *msg, int flags) {
+    NNShouldDelay();
+    return orig_sendmsg(fd, msg, flags);
+}
+
+static ssize_t (*orig_write)(int fd, const void *buf, size_t count);
+static ssize_t my_write(int fd, const void *buf, size_t count) {
+    // Only delay writes to actual sockets, never files/pipes/stdout.
+    int type = 0;
+    socklen_t tlen = sizeof(type);
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tlen) == 0 &&
+        (type == SOCK_DGRAM || type == SOCK_STREAM)) {
+        NNShouldDelay();
+    }
+    return orig_write(fd, buf, count);
 }
 
 __attribute__((constructor)) static void NutNoiDelayInit(void) {
     MSHookFunction((void *)sendto, (void *)my_sendto, (void **)&orig_sendto);
+    MSHookFunction((void *)send, (void *)my_send, (void **)&orig_send);
+    MSHookFunction((void *)sendmsg, (void *)my_sendmsg, (void **)&orig_sendmsg);
+    MSHookFunction((void *)write, (void *)my_write, (void **)&orig_write);
+
+    // Report "loaded" to the HUD process (best effort, diagnostics only).
+    int loadedToken = 0;
+    if (notify_register_check("com.ghost9086.nutnoi.delayloaded", &loadedToken) == 0) {
+        notify_set_state(loadedToken, 1);
+    }
+    notify_post("com.ghost9086.nutnoi.delayloaded");
+
+    if (notify_register_check("com.ghost9086.nutnoi.delayhits", &nnHitToken) != 0) {
+        nnHitToken = 0;
+    }
 
     uint32_t res = notify_register_dispatch(
         "com.ghost9086.nutnoi.delaystate",
