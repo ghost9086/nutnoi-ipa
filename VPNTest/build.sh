@@ -44,7 +44,7 @@ clang++ -arch arm64 \
   -I"$LWIP/include" \
   -o Payload/NutNoiVPN.app/PlugIns/PacketTunnel.appex/PacketTunnel \
   PacketTunnelProvider.mm \
-  StackRelay.mm \
+  StackRelay.m \
   -Wl,-e,_NSExtensionMain \
   -L"$PWD" -llwip \
   -framework Foundation \

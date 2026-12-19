@@ -8,6 +8,7 @@
 #include <lwip/ip_addr.h>
 #include <lwip/err.h>
 #include <lwip/ip.h>
+#include <lwip/timers.h>
 #include <netinet/in.h>
 #include <netinet/udp.h>
 #include <sys/socket.h>
@@ -54,6 +55,9 @@ static err_t NNNetifOutput(struct netif *netif, struct pbuf *p, ip_addr_t *ipadd
 @property (nonatomic) int fd;
 @property (nonatomic, strong) dispatch_source_t readSource;
 @property (nonatomic) BOOL closed;
+@property (nonatomic, readonly) BOOL delayActive;
+- (void)connectOutbound;
+- (void)close;
 @end
 
 static err_t NNTCPRecv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
@@ -97,7 +101,7 @@ static err_t NNTCPSent(void *arg, struct tcp_pcb *pcb, u16_t len) {
 }
 
 static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
-    tcp_accepted_c(gListenPCB);
+    tcp_accepted(gListenPCB);
     NNTCPRelay *relay = [[NNTCPRelay alloc] init];
     relay.pcb = pcb;
     relay.fd = -1;
@@ -182,7 +186,7 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
 static void NNUDPRecv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
                       const ip_addr_t *addr, u16_t port) {
     if (!p) return;
-    struct ip_hdr *iph = ip_current_header();
+    const struct ip_hdr *iph = ip_current_header();
     struct udphdr *udph = (struct udphdr *)((u8_t *)iph + IPH_HL(iph) * 4);
     uint16_t dport = ntohs(udph->uh_dport);
     struct in_addr dst = { .s_addr = ip_current_dest_addr()->addr };
