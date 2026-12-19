@@ -106,7 +106,8 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
     relay.pcb = pcb;
     relay.fd = -1;
     gTCPSockets++;
-    LogLine([NSString stringWithFormat:@"tcp accept #%llu dst=%s:%u", gTCPSockets,
+    LogLine([NSString stringWithFormat:@"tcp accept #%llu dst=%s:%u from=%s:%u", gTCPSockets,
+             ipaddr_ntoa(&pcb->local_ip), pcb->local_port,
              ipaddr_ntoa((ip_addr_t *)&pcb->remote_ip), pcb->remote_port]);
     [gTCBRelays addObject:relay];
     tcp_arg(pcb, (__bridge void *)relay);
@@ -121,9 +122,11 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
 - (BOOL)delayActive { return NNDelayActive(); }
 
 - (void)connectOutbound {
+    // From lwIP's point of view "local" is the side the app connected TO
+    // (the original destination) and "remote" is the app itself.
     struct tcp_pcb *pcb = self.pcb;
-    struct in_addr dst = { .s_addr = pcb->remote_ip.addr };
-    uint16_t dport = pcb->remote_port;
+    struct in_addr dst = { .s_addr = pcb->local_ip.addr };
+    uint16_t dport = pcb->local_port;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) { dispatch_async(gLwipQueue, ^{ [self close]; }); return; }
