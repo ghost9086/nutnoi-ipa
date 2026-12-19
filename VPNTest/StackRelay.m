@@ -315,7 +315,13 @@ static void NNHandleUDP(NSData *packet) {
     }
     int fd = [flow[@"socket"] intValue];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (NNDelayActive() ? 300 : 0) * NSEC_PER_MSEC), gLwipQueue, ^{
-        send(fd, payload.bytes, payload.length, 0);
+        ssize_t sent = send(fd, payload.bytes, payload.length, 0);
+        static NSUInteger sends = 0;
+        sends++;
+        if (sends <= 8) {
+            LogLine([NSString stringWithFormat:@"udp send #%lu len=%lu sent=%ld errno=%d fd=%d",
+                     (unsigned long)sends, (unsigned long)payload.length, (long)sent, sent < 0 ? errno : 0, fd]);
+        }
     });
 }
 
