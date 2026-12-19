@@ -184,7 +184,7 @@ static err_t NNTCPAccept(void *arg, struct tcp_pcb *pcb, err_t err) {
 
 // ---------------- UDP ----------------
 static void NNUDPRecv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
-                      const ip_addr_t *addr, u16_t port) {
+                      ip_addr_t *addr, u16_t port) {
     if (!p) return;
     const struct ip_hdr *iph = ip_current_header();
     struct udphdr *udph = (struct udphdr *)((u8_t *)iph + IPH_HL(iph) * 4);
