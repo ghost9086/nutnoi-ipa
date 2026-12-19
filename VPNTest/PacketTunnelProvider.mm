@@ -98,7 +98,7 @@ static uint32_t NNPickUplinkInterface(void) {
 
 - (void)handlePacket:(NSData *)data {
     if (data.length < 20) return;
-    const struct ip *ip = data.bytes;
+    const struct ip *ip = (const struct ip *)data.bytes;
     if ((ip->ip_v & 0x0f) != 4) return;
     size_t hlen = ip->ip_hl * 4;
     if (data.length < hlen) return;
