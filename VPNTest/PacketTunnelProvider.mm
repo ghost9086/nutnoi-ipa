@@ -170,6 +170,14 @@ __attribute__((constructor)) static void NNTunnelLoaded(void) {
     LogLine([NSString stringWithFormat:@"relay start raw=%d uplink=%u bound=%d errno=%d",
              gRawSocket, uplink, bound, gRawSocket < 0 ? errno : 0]);
 
+    // If we cannot send out the physical interface, every relayed packet
+    // would loop back into the tunnel and kill networking. Stop instead.
+    if (gRawSocket < 0 || uplink == 0 || bound != 0) {
+        LogLine(@"relay unusable -> cancelling tunnel to restore network");
+        [self cancelTunnelWithError:nil];
+        return;
+    }
+
     [self readLoop];
 }
 
