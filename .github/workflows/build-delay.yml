@@ -1,0 +1,37 @@
+name: Build NutNoiDelay deb
+
+on:
+  push:
+    paths:
+      - "DelayTweak/**"
+      - ".github/workflows/build-delay.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+
+      - name: Setup Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-sdks: 'https://github.com/theos/sdks'
+
+      - name: Build deb
+        run: |
+          cd DelayTweak
+          make clean package FINALPACKAGE=1
+          ls -lh packages/
+
+      - name: Upload deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: NutNoiDelay-deb
+          path: DelayTweak/packages/*.deb

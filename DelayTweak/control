@@ -1,0 +1,9 @@
+Package: com.ghost9086.nutnoidelay
+Name: NutNoiDelay
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: NutNoi test tweak - adds 300ms delay to Free Fire outbound packets when enabled from NutNoi app.
+Maintainer: ghost9086
+Author: ghost9086
+Section: Tweaks
+Depends: ellekit, firmware (>= 15.0)
