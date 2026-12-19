@@ -150,6 +150,11 @@ __attribute__((constructor)) static void NNTunnelLoaded(void) {
     ipv4.includedRoutes = @[[NEIPv4Route defaultRoute]];
     settings.IPv4Settings = ipv4;
 
+    // DNS must be set explicitly, otherwise name lookups inside a tunnel
+    // that captures everything can break even when forwarding works.
+    NEDNSSettings *dns = [[NEDNSSettings alloc] initWithServers:@[@"1.1.1.1", @"8.8.8.8"]];
+    settings.DNSSettings = dns;
+
     [self setTunnelNetworkSettings:settings completionHandler:^(NSError *error) {
         LogLine([NSString stringWithFormat:@"settings applied err=%@", error]);
         if (!error) {
