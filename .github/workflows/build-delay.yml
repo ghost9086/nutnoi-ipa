@@ -19,10 +19,30 @@ jobs:
         with:
           xcode-version: '16.4'
 
-      - name: Setup Theos
-        uses: Randomblock1/theos-action@v1
+      - name: Install Homebrew dependencies
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install dpkg ldid make
+          echo "/opt/homebrew/opt/make/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Checkout roothide/theos
+        uses: actions/checkout@v4
         with:
-          theos-sdks: 'https://github.com/theos/sdks'
+          repository: roothide/theos
+          ref: master
+          path: theos
+          submodules: recursive
+
+      - name: Add THEOS environment variables
+        run: |
+          rm -rf $GITHUB_WORKSPACE/theos/sdks
+          echo "THEOS=$GITHUB_WORKSPACE/theos" >> $GITHUB_ENV
+
+      - name: Checkout theos/sdks
+        uses: actions/checkout@v4
+        with:
+          repository: theos/sdks
+          ref: master
+          path: theos/sdks
 
       - name: Build deb
         run: |
