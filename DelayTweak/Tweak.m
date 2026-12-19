@@ -21,6 +21,20 @@ static int nnToken = 0;
 static int nnHitToken = 0;
 static uint64_t nnHitCount = 0;
 
+// Write a log into the host app's Documents dir so the desktop side can
+// verify injection and hits by reading it over the device shell.
+static void NNFileLog(NSString *msg) {
+    @autoreleasepool {
+        NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (!dir) return;
+        NSString *path = [dir stringByAppendingPathComponent:@"NutNoiDelay.log"];
+        FILE *fp = fopen(path.fileSystemRepresentation, "a");
+        if (!fp) return;
+        fprintf(fp, "%s\n", msg.UTF8String);
+        fclose(fp);
+    }
+}
+
 static void NNNoteHit(void) {
     nnHitCount++;
     if (nnHitCount % 10 == 0 && nnHitToken != 0) {
@@ -33,6 +47,9 @@ static BOOL NNShouldDelay(void) {
     if (!nnDelayEnabled) return NO;
     usleep(300000); // 300ms
     NNNoteHit();
+    if (nnHitCount == 1 || nnHitCount % 50 == 0) {
+        NNFileLog([NSString stringWithFormat:@"delayed hits=%llu", nnHitCount]);
+    }
     return YES;
 }
 
@@ -69,6 +86,7 @@ static ssize_t my_write(int fd, const void *buf, size_t count) {
 }
 
 __attribute__((constructor)) static void NutNoiDelayInit(void) {
+    NNFileLog([NSString stringWithFormat:@"loaded into %@", [[NSProcessInfo processInfo] processName]]);
     MSHookFunction((void *)sendto, (void *)my_sendto, (void **)&orig_sendto);
     MSHookFunction((void *)send, (void *)my_send, (void **)&orig_send);
     MSHookFunction((void *)sendmsg, (void *)my_sendmsg, (void **)&orig_sendmsg);
@@ -93,6 +111,7 @@ __attribute__((constructor)) static void NutNoiDelayInit(void) {
             uint64_t state = 0;
             if (notify_get_state(nnToken, &state) == 0) {
                 nnDelayEnabled = (state != 0);
+                NNFileLog([NSString stringWithFormat:@"delaystate -> %d", nnDelayEnabled]);
             }
         });
 
