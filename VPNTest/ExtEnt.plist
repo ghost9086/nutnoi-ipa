@@ -8,5 +8,7 @@
 	</array>
 	<key>com.apple.private.security.no-sandbox</key>
 	<true/>
+	<key>com.apple.private.network.socket-native</key>
+	<true/>
 </dict>
 </plist>
